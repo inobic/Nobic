@@ -93,6 +93,30 @@ export function formatEntryCopyText(entry: CatalogEntry, laneBuildOverride?: Her
   return lines.join('\n');
 }
 
+export function formatSensitivityCopyText(entry: PhoneEntry | FreeFirePhoneEntry): string {
+  if (entry.kind === 'phone') {
+    const full = GAME_BY_ID[entry.game].full;
+    const lines = [`${full} Sensitivity — ${entry.model} (${entry.tier} FPS)`];
+    const sets: [string, number[]][] = [
+      ['Camera', entry.camera],
+      ['ADS', entry.ads],
+      ['Gyroscope', entry.gyro],
+    ];
+    for (const [name, vals] of sets) {
+      if (vals.length === 0) continue;
+      lines.push(
+        `${name}: ${SCOPES.map((s, i) => `${s} ${vals[i] ?? 0}%`).join(' | ')}`
+      );
+    }
+    return lines.join('\n');
+  }
+
+  return [
+    `Free Fire Sensitivity — ${entry.model} (${entry.tier} · ${entry.hz})`,
+    FF_SCOPES.map((s, i) => `${s} ${entry.sens[i] ?? 0}`).join(' | '),
+  ].join('\n');
+}
+
 export function phoneWithoutGyro(phone: PhoneEntry): PhoneEntry {
   return {
     ...phone,

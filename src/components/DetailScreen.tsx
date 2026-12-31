@@ -1,12 +1,20 @@
 import { useEffect, useState } from 'react';
 import { Check, ChevronLeft, Copy, Star } from 'lucide-react';
-import { formatEntryCopyText, iconPath } from '../lib/catalog';
+import { iconPath } from '../lib/catalog';
+import {
+  type FingerCount,
+  getPrimaryControlCode,
+  getPrimarySensitivityCode,
+  getShareCodes,
+  type ShareCodeOption,
+} from '../lib/gameCodes';
 import type { Strings } from '../lib/i18n';
 import {
   type CatalogEntry,
   FF_SCOPES,
   GAME_BY_ID,
   type HeroLaneBuild,
+  type PhoneEntry,
   SCOPES,
 } from '../lib/types';
 import { patchLabelText, patchSymbol, patchToneClass } from './PatchUpdatesScreen';
@@ -34,18 +42,22 @@ export function DetailScreen({
 }) {
   const [phoneTab, setPhoneTab] = useState(0);
   const [heroLaneTab, setHeroLaneTab] = useState(0);
-  const [copied, setCopied] = useState(false);
+  const [hudFingers, setHudFingers] = useState<FingerCount>(4);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   useEffect(() => {
     setHeroLaneTab(0);
     setPhoneTab(0);
+    setHudFingers(4);
+    setCopiedKey(null);
   }, [entry.key]);
 
   const activeLaneBuild: HeroLaneBuild | undefined =
     entry.kind === 'hero' && entry.altBuild && heroLaneTab === 1 ? entry.altBuild : undefined;
 
-  const handleCopy = async () => {
-    const text = formatEntryCopyText(entry, activeLaneBuild);
+  const hasShareCodes = entry.kind === 'phone';
+
+  const copyText = async (text: string, key: string) => {
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -58,14 +70,24 @@ export function DetailScreen({
       document.execCommand('copy');
       document.body.removeChild(textarea);
     }
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 2000);
+    setCopiedKey(key);
+    window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2000);
+  };
+
+  const handleCopySensitivity = () => {
+    if (entry.kind !== 'phone') return;
+    void copyText(getPrimarySensitivityCode(entry).code, 'sens');
+  };
+
+  const handleCopyControl = () => {
+    if (entry.kind !== 'phone') return;
+    void copyText(getPrimaryControlCode(entry.game, hudFingers).code, 'control');
   };
 
   const gameLabel = GAME_BY_ID[entry.game].full;
 
   return (
-    <div className="flex flex-col min-h-[calc(100vh-4rem)] lg:min-h-0 pb-24 lg:pb-8">
+    <div className="flex flex-col min-h-[calc(100vh-4rem)] lg:min-h-0 pb-8">
       {/* Top Action Row */}
       <div className="flex items-center justify-between gap-4 py-2 mb-3">
         <button
@@ -121,22 +143,37 @@ export function DetailScreen({
           <p className="text-[13px] font-medium text-nobic-accent-text mt-1.5">{entry.note}</p>
         </div>
 
-        {/* Desktop Copy CTA */}
-        <div className="hidden lg:block w-[240px] shrink-0">
-          <ActionButton onClick={handleCopy}>
-            {copied ? (
-              <>
-                <Check className="h-4 w-4 shrink-0" />
-                {t.copied}
-              </>
-            ) : (
-              <>
-                <Copy className="h-4 w-4 shrink-0" />
-                {t.copyAllSettings}
-              </>
-            )}
-          </ActionButton>
-        </div>
+        {/* Desktop Copy CTAs (BGMI & PUBG only — removed on MLBB & Free Fire) */}
+        {hasShareCodes ? (
+          <div className="hidden lg:flex flex-col gap-2 w-[250px] shrink-0">
+            <ActionButton onClick={handleCopySensitivity}>
+              {copiedKey === 'sens' ? (
+                <>
+                  <Check className="h-4 w-4 shrink-0" />
+                  {t.copiedSensitivity}
+                </>
+              ) : (
+                <>
+                  <Copy className="h-4 w-4 shrink-0" />
+                  {t.copySensitivity}
+                </>
+              )}
+            </ActionButton>
+            <ActionButton quiet onClick={handleCopyControl}>
+              {copiedKey === 'control' ? (
+                <>
+                  <Check className="h-4 w-4 shrink-0" />
+                  {t.copiedControlHud}
+                </>
+              ) : (
+                <>
+                  <Copy className="h-4 w-4 shrink-0" />
+                  {t.copyControlHud}
+                </>
+              )}
+            </ActionButton>
+          </div>
+        ) : null}
       </div>
 
       {/* Detail Body */}
@@ -314,15 +351,25 @@ export function DetailScreen({
           ) : null}
         </div>
       ) : entry.kind === 'phone' ? (
-        <PhoneDetailBody
-          camera={entry.camera}
-          ads={entry.ads}
-          gyro={entry.gyro}
-          controls={entry.controls}
-          tab={phoneTab}
-          onTab={setPhoneTab}
-          t={t}
-        />
+        <div className="space-y-8">
+          <PhoneDetailBody
+            camera={entry.camera}
+            ads={entry.ads}
+            gyro={entry.gyro}
+            controls={entry.controls}
+            tab={phoneTab}
+            onTab={setPhoneTab}
+            t={t}
+          />
+          <ShareCodesCard
+            entry={entry}
+            fingers={hudFingers}
+            onChangeFingers={setHudFingers}
+            copiedKey={copiedKey}
+            onCopy={copyText}
+            t={t}
+          />
+        </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-10">
           <section className="space-y-2">
@@ -359,22 +406,6 @@ export function DetailScreen({
         </div>
       )}
 
-      {/* Sticky Bottom Copy Button (mobile & tablet) */}
-      <div className="fixed bottom-0 left-0 right-0 z-30 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] bg-gradient-to-t from-nobic-bg via-nobic-bg/95 to-transparent lg:hidden">
-        <ActionButton onClick={handleCopy}>
-          {copied ? (
-            <>
-              <Check className="h-4 w-4 shrink-0" />
-              {t.copiedToClipboard}
-            </>
-          ) : (
-            <>
-              <Copy className="h-4 w-4 shrink-0" />
-              {t.copyAllSettings}
-            </>
-          )}
-        </ActionButton>
-      </div>
     </div>
   );
 }
@@ -444,3 +475,131 @@ function PhoneDetailBody({
     </div>
   );
 }
+
+function ShareCodeRow({
+  option,
+  copied,
+  copyLabel,
+  copiedLabel,
+  onCopy,
+}: {
+  option: ShareCodeOption;
+  copied: boolean;
+  copyLabel: string;
+  copiedLabel: string;
+  onCopy: () => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3 py-2 border-b border-nobic-line/60 last:border-b-0">
+      <div className="min-w-0">
+        <p className="text-[12px] font-medium text-nobic-muted">{option.label}</p>
+        <p className="font-mono text-[13.5px] sm:text-[14px] font-semibold text-nobic-ink tracking-wide select-all break-all">
+          {option.code}
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={onCopy}
+        className={`min-h-[38px] px-3 inline-flex items-center gap-1.5 text-[12.5px] font-medium border transition-colors shrink-0 cursor-pointer ${
+          copied
+            ? 'border-nobic-accent bg-nobic-accent/15 text-nobic-accent-text'
+            : 'border-nobic-line bg-nobic-bg/60 text-nobic-ink hover:border-nobic-accent'
+        }`}
+      >
+        {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+        <span>{copied ? copiedLabel : copyLabel}</span>
+      </button>
+    </div>
+  );
+}
+
+function ShareCodesCard({
+  entry,
+  fingers,
+  onChangeFingers,
+  copiedKey,
+  onCopy,
+  t,
+}: {
+  entry: PhoneEntry;
+  fingers: FingerCount;
+  onChangeFingers: (next: FingerCount) => void;
+  copiedKey: string | null;
+  onCopy: (text: string, key: string) => void;
+  t: Strings;
+}) {
+  const codes = getShareCodes(entry.game);
+  const controlCodes = codes.controls[fingers];
+  const fingerOptions: FingerCount[] = [2, 3, 4, 5];
+
+  return (
+    <section className="cut-corner bg-nobic-card p-5 md:p-6 space-y-4">
+      <h2 className="font-display font-bold text-[19px] text-nobic-ink">{t.shareCodesTitle}</h2>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="space-y-1.5">
+          <h3 className="text-[12px] font-semibold uppercase tracking-wider text-nobic-accent-text">
+            {t.sensitivityCodeLabel}
+          </h3>
+          <div>
+            {codes.sensitivity.map((opt) => {
+              const key = `sens:${opt.code}`;
+              return (
+                <ShareCodeRow
+                  key={opt.code}
+                  option={opt}
+                  copied={copiedKey === key}
+                  copyLabel={t.copyShort}
+                  copiedLabel={t.copied}
+                  onCopy={() => onCopy(opt.code, key)}
+                />
+              );
+            })}
+          </div>
+          <p className="text-[12px] text-nobic-muted pt-1">
+            {t.pasteInLabel}: {codes.sensitivityPath}
+          </p>
+        </div>
+
+        <div className="space-y-2.5">
+          <h3 className="text-[12px] font-semibold uppercase tracking-wider text-nobic-accent-text">
+            {t.controlCodeLabel(fingers)}
+          </h3>
+          <div role="tablist" aria-label={t.controlCodeLabel(fingers)} className="grid grid-cols-4 gap-1.5">
+            {fingerOptions.map((count) => (
+              <ChoiceButton
+                key={count}
+                selected={fingers === count}
+                onClick={() => onChangeFingers(count)}
+                className="w-full px-1.5 py-2 text-[12px] min-h-[38px]"
+              >
+                {t.fingerTab(count)}
+              </ChoiceButton>
+            ))}
+          </div>
+          <div>
+            {controlCodes.map((opt) => {
+              const key = `ctrl:${opt.code}`;
+              return (
+                <ShareCodeRow
+                  key={opt.code}
+                  option={opt}
+                  copied={copiedKey === key}
+                  copyLabel={t.copyShort}
+                  copiedLabel={t.copied}
+                  onCopy={() => onCopy(opt.code, key)}
+                />
+              );
+            })}
+          </div>
+          <p className="text-[12px] text-nobic-muted pt-1">
+            {t.pasteInLabel}: {codes.controlsPath}
+          </p>
+        </div>
+      </div>
+
+      <p className="text-[12.5px] leading-relaxed text-nobic-muted pt-1">{t.shareCodesNote}</p>
+    </section>
+  );
+}
+

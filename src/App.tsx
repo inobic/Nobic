@@ -71,7 +71,7 @@ export default function App() {
     saveLanguage(lang);
   }, [lang]);
 
-  // One-time cloud profile fetch when a user signs in
+  // One-time cloud profile fetch when a user signs in (retries automatically when back online)
   useEffect(() => {
     if (!authReady || !uid) {
       profileLoadedRef.current = null;
@@ -81,54 +81,72 @@ export default function App() {
     if (profileLoadedRef.current === uid) return;
 
     let cancelled = false;
-    fetchUserProfile(uid)
-      .then((remote) => {
-        if (cancelled) return;
-        profileLoadedRef.current = uid;
-        if (remote) {
-          profileExistsRef.current = true;
-          setSavedKeys((prev) => {
-            const merged = Array.from(new Set([...remote.savedKeys, ...prev]));
-            saveSavedKeys(merged);
-            return merged;
-          });
-          setBlockedUids((prev) => {
-            const merged = Array.from(new Set([...remote.blockedUids, ...prev]));
-            saveBlockedUids(merged);
-            return merged;
-          });
-          const nextDevice: DeviceConfig = {
-            brand: remote.brand || null,
-            fps: remote.fps,
-            gyro: remote.gyro,
-          };
-          setDevice(nextDevice);
-          saveDeviceConfig(nextDevice);
-          setTheme(remote.theme);
-          setLang(remote.lang);
-        } else {
-          profileExistsRef.current = false;
-          dirtySyncRef.current = true;
-          void saveUserProfileRemote({
-            uid,
-            savedKeys,
-            device,
-            blockedUids,
-            theme,
-            lang,
-            exists: false,
-          }).then(() => {
+
+    const loadProfile = () => {
+      if (cancelled || profileLoadedRef.current === uid) return;
+      fetchUserProfile(uid)
+        .then((remote) => {
+          if (cancelled) return;
+          if (remote === undefined) {
+            // Temporarily offline — keep local preferences untouched and retry on 'online'.
+            return;
+          }
+          profileLoadedRef.current = uid;
+          if (remote) {
             profileExistsRef.current = true;
-            dirtySyncRef.current = false;
-          });
-        }
-      })
-      .catch(() => {
-        // Error already reported by handleFirestoreError.
-      });
+            setSavedKeys((prev) => {
+              const merged = Array.from(new Set([...remote.savedKeys, ...prev]));
+              saveSavedKeys(merged);
+              return merged;
+            });
+            setBlockedUids((prev) => {
+              const merged = Array.from(new Set([...remote.blockedUids, ...prev]));
+              saveBlockedUids(merged);
+              return merged;
+            });
+            const nextDevice: DeviceConfig = {
+              brand: remote.brand || null,
+              fps: remote.fps,
+              gyro: remote.gyro,
+            };
+            setDevice(nextDevice);
+            saveDeviceConfig(nextDevice);
+            setTheme(remote.theme);
+            setLang(remote.lang);
+          } else {
+            profileExistsRef.current = false;
+            dirtySyncRef.current = true;
+            void saveUserProfileRemote({
+              uid,
+              savedKeys,
+              device,
+              blockedUids,
+              theme,
+              lang,
+              exists: false,
+            })
+              .then((ok) => {
+                if (ok) {
+                  profileExistsRef.current = true;
+                  dirtySyncRef.current = false;
+                }
+              })
+              .catch(() => {
+                // Error already reported by handleFirestoreError.
+              });
+          }
+        })
+        .catch(() => {
+          // Error already reported by handleFirestoreError.
+        });
+    };
+
+    loadProfile();
+    window.addEventListener('online', loadProfile);
 
     return () => {
       cancelled = true;
+      window.removeEventListener('online', loadProfile);
     };
   }, [authReady, uid]);
 
@@ -151,8 +169,12 @@ export default function App() {
         lang,
         exists: profileExistsRef.current,
       })
-        .then(() => {
-          profileExistsRef.current = true;
+        .then((ok) => {
+          if (ok) {
+            profileExistsRef.current = true;
+          } else {
+            dirtySyncRef.current = true;
+          }
         })
         .catch(() => {
           // Handled via handleFirestoreError.

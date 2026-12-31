@@ -159,6 +159,17 @@ export interface Strings {
   webUpdateReady: string;
   reloadToUpdate: string;
   updateCheckFailed: string;
+  fingerTab: (count: number) => string;
+  copySensitivity: string;
+  copyControlHud: string;
+  copiedSensitivity: string;
+  copiedControlHud: string;
+  shareCodesTitle: string;
+  sensitivityCodeLabel: string;
+  controlCodeLabel: (fingers: number) => string;
+  shareCodesNote: string;
+  pasteInLabel: string;
+  copyShort: string;
 }
 
 const EN: Strings = {
@@ -318,6 +329,18 @@ const EN: Strings = {
   webUpdateReady: 'A newer version is ready to load.',
   reloadToUpdate: 'Reload to update',
   updateCheckFailed: 'Could not check for updates. Check your connection and try again.',
+  fingerTab: (n) => `${n} Fingers`,
+  copySensitivity: 'Copy sensitivity code',
+  copyControlHud: 'Copy control code',
+  copiedSensitivity: 'Sens code copied',
+  copiedControlHud: 'Control code copied',
+  shareCodesTitle: 'In-game share codes',
+  sensitivityCodeLabel: 'Sensitivity code',
+  controlCodeLabel: (n) => `${n}-Finger control code`,
+  shareCodesNote:
+    'Community cloud codes — if a code shows expired or invalid after a patch, try a backup code or enter the slider values above manually.',
+  pasteInLabel: 'Paste in',
+  copyShort: 'Copy',
 };
 
 const HI: Strings = {
@@ -478,6 +501,18 @@ const HI: Strings = {
   webUpdateReady: 'ऐप का नया वर्ज़न तैयार है।',
   reloadToUpdate: 'अपडेट के लिए रीलोड करें',
   updateCheckFailed: 'अपडेट चेक नहीं हो सका। इंटरनेट जांचें और फिर कोशिश करें।',
+  fingerTab: (n) => `${n} फ़िंगर`,
+  copySensitivity: 'सेंसिटिविटी कोड कॉपी करें',
+  copyControlHud: 'कंट्रोल कोड कॉपी करें',
+  copiedSensitivity: 'सेंसिटिविटी कोड कॉपी हुआ',
+  copiedControlHud: 'कंट्रोल कोड कॉपी हुआ',
+  shareCodesTitle: 'इन-गेम शेयर कोड',
+  sensitivityCodeLabel: 'सेंसिटिविटी कोड',
+  controlCodeLabel: (n) => `${n}-फ़िंगर कंट्रोल कोड`,
+  shareCodesNote:
+    'ये कम्युनिटी क्लाउड कोड हैं — पैच के बाद अगर कोई कोड एक्सपायर दिखे, तो बैकअप कोड आज़माएँ या ऊपर दिए स्लाइडर मान मैन्युअली डालें।',
+  pasteInLabel: 'पेस्ट करें',
+  copyShort: 'कॉपी',
 };
 
 const ID: Strings = {
@@ -638,6 +673,18 @@ const ID: Strings = {
   webUpdateReady: 'Versi web terbaru siap dimuat.',
   reloadToUpdate: 'Muat ulang untuk perbarui',
   updateCheckFailed: 'Gagal memeriksa pembaruan. Cek koneksi lalu coba lagi.',
+  fingerTab: (n) => `${n} Jari`,
+  copySensitivity: 'Salin kode sensitivitas',
+  copyControlHud: 'Salin kode kontrol',
+  copiedSensitivity: 'Kode sensitivitas disalin',
+  copiedControlHud: 'Kode kontrol disalin',
+  shareCodesTitle: 'Kode share dalam game',
+  sensitivityCodeLabel: 'Kode sensitivitas',
+  controlCodeLabel: (n) => `Kode kontrol ${n}-jari`,
+  shareCodesNote:
+    'Kode cloud komunitas — jika kedaluwarsa atau tidak valid setelah patch, coba kode cadangan atau masukkan nilai slider di atas secara manual.',
+  pasteInLabel: 'Tempel di',
+  copyShort: 'Salin',
 };
 
 export const STRINGS: Record<LangId, Strings> = { en: EN, hi: HI, id: ID };

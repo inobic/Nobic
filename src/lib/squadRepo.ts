@@ -12,7 +12,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { db, handleFirestoreError, isOfflineError, OperationType } from './firebase';
 import type { LangId } from './i18n';
 import type { ThemeId } from './theme';
 import {
@@ -127,7 +127,9 @@ export function subscribeOpenLobbies(
     },
     (error) => {
       onError(error);
-      handleFirestoreError(error, OperationType.LIST, path);
+      if (!isOfflineError(error)) {
+        handleFirestoreError(error, OperationType.LIST, path);
+      }
     }
   );
 }
@@ -153,7 +155,9 @@ export function subscribeMyLobbies(
     },
     (error) => {
       onError(error);
-      handleFirestoreError(error, OperationType.LIST, path);
+      if (!isOfflineError(error)) {
+        handleFirestoreError(error, OperationType.LIST, path);
+      }
     }
   );
 }
@@ -325,7 +329,7 @@ export async function sendReportRemote(params: {
   }
 }
 
-export async function fetchUserProfile(uid: string): Promise<RemoteUserProfile | null> {
+export async function fetchUserProfile(uid: string): Promise<RemoteUserProfile | null | undefined> {
   const path = `users/${uid}`;
   try {
     const snap = await getDoc(doc(db, 'users', uid));
@@ -350,6 +354,9 @@ export async function fetchUserProfile(uid: string): Promise<RemoteUserProfile |
       lang,
     };
   } catch (error) {
+    if (isOfflineError(error)) {
+      return undefined;
+    }
     handleFirestoreError(error, OperationType.GET, path);
   }
 }
@@ -362,7 +369,7 @@ export async function saveUserProfileRemote(params: {
   theme: ThemeId;
   lang: LangId;
   exists: boolean;
-}): Promise<void> {
+}): Promise<boolean> {
   const path = `users/${params.uid}`;
   const fps = params.device.fps === 60 || params.device.fps === 120 ? params.device.fps : 90;
   const payload = {
@@ -386,7 +393,11 @@ export async function saveUserProfileRemote(params: {
         createdAt: serverTimestamp(),
       });
     }
+    return true;
   } catch (error) {
+    if (isOfflineError(error)) {
+      return false;
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
