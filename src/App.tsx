@@ -54,8 +54,10 @@ export default function App() {
   const [device, setDevice] = useState<DeviceConfig>(() => loadDeviceConfig());
   const [blockedUids, setBlockedUids] = useState<string[]>(() => loadBlockedUids());
 
+  const [profileSynced, setProfileSynced] = useState(false);
   const profileLoadedRef = useRef<string | null>(null);
   const profileExistsRef = useRef(false);
+  const lastSyncedSnapshotRef = useRef<Record<string, unknown> | null>(null);
   const syncTimerRef = useRef<number | null>(null);
   const dirtySyncRef = useRef(false);
 
@@ -76,6 +78,8 @@ export default function App() {
     if (!authReady || !uid) {
       profileLoadedRef.current = null;
       profileExistsRef.current = false;
+      lastSyncedSnapshotRef.current = null;
+      setProfileSynced(false);
       return;
     }
     if (profileLoadedRef.current === uid) return;
@@ -94,28 +98,50 @@ export default function App() {
           profileLoadedRef.current = uid;
           if (remote) {
             profileExistsRef.current = true;
-            setSavedKeys((prev) => {
-              const merged = Array.from(new Set([...remote.savedKeys, ...prev]));
-              saveSavedKeys(merged);
-              return merged;
-            });
-            setBlockedUids((prev) => {
-              const merged = Array.from(new Set([...remote.blockedUids, ...prev]));
-              saveBlockedUids(merged);
-              return merged;
-            });
+            setProfileSynced(true);
+            const mergedSaved = Array.from(new Set([...remote.savedKeys, ...savedKeys]));
+            const mergedBlocked = Array.from(new Set([...remote.blockedUids, ...blockedUids]));
             const nextDevice: DeviceConfig = {
               brand: remote.brand || null,
               fps: remote.fps,
               gyro: remote.gyro,
             };
+            lastSyncedSnapshotRef.current = {
+              savedKeys: remote.savedKeys,
+              brand: remote.brand,
+              fps: remote.fps,
+              gyro: remote.gyro,
+              blockedUids: remote.blockedUids,
+              theme: remote.theme,
+              lang: remote.lang,
+            };
+            const localAdditions =
+              mergedSaved.length !== remote.savedKeys.length ||
+              mergedBlocked.length !== remote.blockedUids.length;
+            if (localAdditions) {
+              dirtySyncRef.current = true;
+            }
+            setSavedKeys(mergedSaved);
+            saveSavedKeys(mergedSaved);
+            setBlockedUids(mergedBlocked);
+            saveBlockedUids(mergedBlocked);
             setDevice(nextDevice);
             saveDeviceConfig(nextDevice);
             setTheme(remote.theme);
             setLang(remote.lang);
           } else {
             profileExistsRef.current = false;
+            setProfileSynced(false);
             dirtySyncRef.current = true;
+            const snapshot = {
+              savedKeys,
+              brand: device.brand ?? '',
+              fps: device.fps === 60 || device.fps === 120 ? device.fps : 90,
+              gyro: Boolean(device.gyro),
+              blockedUids,
+              theme,
+              lang,
+            };
             void saveUserProfileRemote({
               uid,
               savedKeys,
@@ -128,7 +154,9 @@ export default function App() {
               .then((ok) => {
                 if (ok) {
                   profileExistsRef.current = true;
+                  setProfileSynced(true);
                   dirtySyncRef.current = false;
+                  lastSyncedSnapshotRef.current = snapshot;
                 }
               })
               .catch(() => {
@@ -150,7 +178,7 @@ export default function App() {
     };
   }, [authReady, uid]);
 
-  // Debounced cloud sync on explicit user preference changes
+  // Debounced, field-level cloud sync skipping no-op writes
   useEffect(() => {
     if (!authReady || !uid || profileLoadedRef.current !== uid || !dirtySyncRef.current) {
       return;
@@ -159,19 +187,51 @@ export default function App() {
       window.clearTimeout(syncTimerRef.current);
     }
     syncTimerRef.current = window.setTimeout(() => {
+      const fps: 60 | 90 | 120 = device.fps === 60 || device.fps === 120 ? device.fps : 90;
+      const next = {
+        savedKeys: Array.from(new Set(savedKeys)),
+        brand: device.brand ?? '',
+        fps,
+        gyro: Boolean(device.gyro),
+        blockedUids: Array.from(new Set(blockedUids)),
+        theme,
+        lang,
+      };
+      const prev = lastSyncedSnapshotRef.current;
+      const patch: Record<string, unknown> = {};
+      if (prev) {
+        if (JSON.stringify(prev.savedKeys) !== JSON.stringify(next.savedKeys)) {
+          patch.savedKeys = next.savedKeys;
+        }
+        if (prev.brand !== next.brand) patch.brand = next.brand;
+        if (prev.fps !== next.fps) patch.fps = next.fps;
+        if (prev.gyro !== next.gyro) patch.gyro = next.gyro;
+        if (JSON.stringify(prev.blockedUids) !== JSON.stringify(next.blockedUids)) {
+          patch.blockedUids = next.blockedUids;
+        }
+        if (prev.theme !== next.theme) patch.theme = next.theme;
+        if (prev.lang !== next.lang) patch.lang = next.lang;
+        if (Object.keys(patch).length === 0) {
+          dirtySyncRef.current = false;
+          return;
+        }
+      }
       dirtySyncRef.current = false;
       void saveUserProfileRemote({
         uid,
-        savedKeys,
-        device,
-        blockedUids,
-        theme,
-        lang,
+        savedKeys: next.savedKeys,
+        device: { brand: next.brand || null, fps: next.fps, gyro: next.gyro },
+        blockedUids: next.blockedUids,
+        theme: next.theme,
+        lang: next.lang,
         exists: profileExistsRef.current,
+        ...(prev ? { patch } : {}),
       })
         .then((ok) => {
           if (ok) {
             profileExistsRef.current = true;
+            setProfileSynced(true);
+            lastSyncedSnapshotRef.current = next;
           } else {
             dirtySyncRef.current = true;
           }
@@ -219,11 +279,19 @@ export default function App() {
     saveDeviceConfig(next);
   };
 
-  const handleBlockUid = (targetUid: string) => {
-    dirtySyncRef.current = true;
+  const handleBlockUid = (targetUid: string, alreadySyncedRemote = false) => {
+    if (!alreadySyncedRemote) {
+      dirtySyncRef.current = true;
+    }
     setBlockedUids((prev) => {
       const next = Array.from(new Set([...prev, targetUid]));
       saveBlockedUids(next);
+      if (alreadySyncedRemote && lastSyncedSnapshotRef.current) {
+        lastSyncedSnapshotRef.current = {
+          ...lastSyncedSnapshotRef.current,
+          blockedUids: next,
+        };
+      }
       return next;
     });
   };
@@ -398,6 +466,7 @@ export default function App() {
           <SquadScreen
             initialGame={game}
             blocked={blockedUids}
+            profileSynced={profileSynced}
             t={t}
             onBlockUid={handleBlockUid}
             onBack={() => setSquadOpen(false)}

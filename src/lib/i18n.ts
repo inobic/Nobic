@@ -170,6 +170,9 @@ export interface Strings {
   shareCodesNote: string;
   pasteInLabel: string;
   copyShort: string;
+  loadMore: string;
+  loadingMore: string;
+  reportAndBlock: string;
 }
 
 const EN: Strings = {
@@ -341,6 +344,9 @@ const EN: Strings = {
     'Community cloud codes — if a code shows expired or invalid after a patch, try a backup code or enter the slider values above manually.',
   pasteInLabel: 'Paste in',
   copyShort: 'Copy',
+  loadMore: 'Load more lobbies',
+  loadingMore: 'Loading…',
+  reportAndBlock: 'Also block this player',
 };
 
 const HI: Strings = {
@@ -513,6 +519,9 @@ const HI: Strings = {
     'ये कम्युनिटी क्लाउड कोड हैं — पैच के बाद अगर कोई कोड एक्सपायर दिखे, तो बैकअप कोड आज़माएँ या ऊपर दिए स्लाइडर मान मैन्युअली डालें।',
   pasteInLabel: 'पेस्ट करें',
   copyShort: 'कॉपी',
+  loadMore: 'और लॉबी देखें',
+  loadingMore: 'लोड हो रहा है…',
+  reportAndBlock: 'इस प्लेयर को ब्लॉक भी करें',
 };
 
 const ID: Strings = {
@@ -685,6 +694,9 @@ const ID: Strings = {
     'Kode cloud komunitas — jika kedaluwarsa atau tidak valid setelah patch, coba kode cadangan atau masukkan nilai slider di atas secara manual.',
   pasteInLabel: 'Tempel di',
   copyShort: 'Salin',
+  loadMore: 'Muat lobi lainnya',
+  loadingMore: 'Memuat…',
+  reportAndBlock: 'Blokir juga pemain ini',
 };
 
 export const STRINGS: Record<LangId, Strings> = { en: EN, hi: HI, id: ID };

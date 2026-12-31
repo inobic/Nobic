@@ -18,6 +18,7 @@ googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const FIRESTORE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
+export const GOOGLE_WEB_CLIENT_ID = firebaseConfig.oAuthClientId;
 
 export enum OperationType {
   CREATE = 'create',

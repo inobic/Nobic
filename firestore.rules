@@ -35,6 +35,10 @@ service cloud.firestore {
       return list is list && list.size() <= maxItems && (list.size() == 0 || list[0] is string);
     }
 
+    function hasUniqueItems(list) {
+      return list.toSet().size() == list.size();
+    }
+
     function isValidMemberEntry(entry) {
       return entry is map
         && entry.keys().hasAll(['uid', 'nick', 'role'])
@@ -58,10 +62,12 @@ service cloud.firestore {
         && data.uid == userId
         && data.uid == request.auth.uid
         && isValidStringList(data.savedKeys, 250)
+        && hasUniqueItems(data.savedKeys)
         && data.brand is string && data.brand.size() <= 40
         && data.fps in [60, 90, 120]
         && data.gyro is bool
         && isValidStringList(data.blockedUids, 100)
+        && hasUniqueItems(data.blockedUids)
         && data.theme in ['dark-grey', 'dark-red', 'white']
         && data.lang in ['en', 'hi', 'id']
         && data.createdAt is timestamp
@@ -91,8 +97,10 @@ service cloud.firestore {
         && data.members is list && data.members.size() >= 1 && data.members.size() <= data.maxSize
         && isValidMemberEntry(data.members[0])
         && isValidStringList(data.memberIds, data.maxSize)
+        && hasUniqueItems(data.memberIds)
         && data.memberIds.size() == data.members.size()
         && isValidStringList(data.neededRoles, 5)
+        && hasUniqueItems(data.neededRoles)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -114,12 +122,20 @@ service cloud.firestore {
         && data.sentAt is timestamp;
     }
 
+    function isValidReportForLobby(data) {
+      let lobby = get(/databases/$(database)/documents/lobbies/$(data.lobbyId));
+      return lobby != null
+        && (request.auth.uid in lobby.data.memberIds)
+        && (data.reportedUid in lobby.data.memberIds);
+    }
+
     function isJoinLobbyAction() {
       return existing().status == 'open'
         && !(request.auth.uid in existing().memberIds)
         && (request.auth.uid in incoming().memberIds)
         && incoming().memberIds.size() == existing().memberIds.size() + 1
         && incoming().members.size() == existing().members.size() + 1
+        && incoming().members.hasAll(existing().members)
         && incoming().members[0] == existing().members[0]
         && isValidMemberEntry(incoming().members[incoming().members.size() - 1])
         && incoming().members[incoming().members.size() - 1].uid == request.auth.uid
@@ -136,6 +152,7 @@ service cloud.firestore {
         && !(request.auth.uid in incoming().memberIds)
         && incoming().memberIds.size() == existing().memberIds.size() - 1
         && incoming().members.size() == existing().members.size() - 1
+        && existing().members.hasAll(incoming().members)
         && existing().memberIds.hasAll(incoming().memberIds)
         && incoming().memberIds.size() >= 1
         && incoming().status == (incoming().memberIds.size() >= existing().maxSize ? 'full' : 'open')
@@ -169,7 +186,11 @@ service cloud.firestore {
 
     // --- Collection: /lobbies/{lobbyId} (Live Squad Finder) ---
     match /lobbies/{lobbyId} {
-      allow get: if isSignedIn() && isValidId(lobbyId);
+      allow get: if isSignedIn()
+        && isValidId(lobbyId)
+        && (resource == null
+          || resource.data.status == 'open'
+          || request.auth.uid in resource.data.memberIds);
       allow list: if isSignedIn()
         && (resource.data.status == 'open' || request.auth.uid in resource.data.memberIds);
       allow create: if isVerifiedUser()
@@ -207,7 +228,7 @@ service cloud.firestore {
         && isValidId(reportId)
         && isValidReport(incoming())
         && incoming().sentAt == request.time
-        && exists(/databases/$(database)/documents/lobbies/$(incoming().lobbyId));
+        && isValidReportForLobby(incoming());
     }
   }
 }

@@ -216,6 +216,55 @@ describe('NoBiC Play Firestore Security Rules (Dirty Dozen)', () => {
     await assertFails(getDocs(collection(dbA, 'reports')));
   });
 
+  it('denies non-member reading full lobby (#13) and duplicate UIDs (#14)', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'lobbies', 'full_priv'), {
+        game: 'BGMI',
+        rank: 'Ace',
+        status: 'full',
+        creatorUid: 'u1',
+        creatorNick: 'P1',
+        members: [
+          { uid: 'u1', nick: 'P1', role: 'IGL' },
+          { uid: 'u2', nick: 'P2', role: 'Assaulter' },
+          { uid: 'u3', nick: 'P3', role: 'Sniper' },
+          { uid: 'u4', nick: 'P4', role: 'Support' },
+        ],
+        memberIds: ['u1', 'u2', 'u3', 'u4'],
+        neededRoles: [],
+        maxSize: 4,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    const dbOutsider = authed('outsider').firestore();
+    const dbMember = authed('u1').firestore();
+    await assertFails(getDoc(doc(dbOutsider, 'lobbies', 'full_priv')));
+    await assertSucceeds(getDoc(doc(dbMember, 'lobbies', 'full_priv')));
+    await assertFails(
+      setDoc(doc(dbOutsider, 'users', 'outsider'), {
+        ...baseProfile('outsider'),
+        blockedUids: ['u1', 'u1'],
+      })
+    );
+  });
+
+  it('denies report when caller is not a member of the lobby (#11b)', async () => {
+    const dbA = authed('userA').firestore();
+    const dbC = authed('userC').firestore();
+    await assertSucceeds(setDoc(doc(dbA, 'lobbies', 'l_mem'), baseLobby('userA')));
+    await assertFails(
+      setDoc(doc(dbC, 'reports', 'r_bad'), {
+        reporterUid: 'userC',
+        reportedUid: 'userA',
+        reportedNick: 'Alpha',
+        lobbyId: 'l_mem',
+        reason: 'Spam or scam',
+        sentAt: serverTimestamp(),
+      })
+    );
+  });
+
   it('allows scoped open lobby list and sole-member delete', async () => {
     const dbA = authed('userA').firestore();
     await assertSucceeds(setDoc(doc(dbA, 'lobbies', 'l1'), baseLobby('userA')));

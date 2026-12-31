@@ -1,16 +1,22 @@
 import {
+  arrayUnion,
   collection,
   doc,
+  documentId,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
   setDoc,
+  startAfter,
   type Timestamp,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, isOfflineError, OperationType } from './firebase';
 import type { LangId } from './i18n';
@@ -35,6 +41,9 @@ export const MAX_SAVED_KEYS = 250;
 export const MAX_BLOCKED_UIDS = 100;
 export const MAX_BRAND_LENGTH = 40;
 
+export const OPEN_LOBBIES_PAGE_SIZE = 12;
+export const MY_LOBBIES_LIMIT = 4;
+
 export interface RemoteUserProfile {
   uid: string;
   savedKeys: string[];
@@ -45,6 +54,27 @@ export interface RemoteUserProfile {
   theme: ThemeId;
   lang: LangId;
 }
+
+export interface LobbyPageCursor {
+  createdAt: Timestamp;
+  id: string;
+}
+
+export interface LobbyPageResult {
+  items: SquadLobby[];
+  cursor: LobbyPageCursor | null;
+  hasMore: boolean;
+}
+
+export type ProfilePatch = Partial<{
+  savedKeys: string[];
+  brand: string;
+  fps: 60 | 90 | 120;
+  gyro: boolean;
+  blockedUids: string[];
+  theme: ThemeId;
+  lang: LangId;
+}>;
 
 export function sanitizeNick(raw: string): string {
   const cleaned = raw.trim().split(/\s+/)[0] ?? 'Player';
@@ -58,6 +88,10 @@ function sanitizeRole(raw: string): string {
 function sanitizeId(raw: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, MAX_ID_LENGTH);
   return cleaned || `id_${Date.now().toString(36)}`;
+}
+
+function dedupeCapped(items: string[], max: number): string[] {
+  return Array.from(new Set(items.filter((x) => typeof x === 'string'))).slice(0, max);
 }
 
 function toMillis(val: unknown): number {
@@ -102,10 +136,28 @@ function mapLobbyDoc(id: string, data: Record<string, unknown>): SquadLobby | nu
   };
 }
 
+function extractCursor(
+  docs: { id: string; data: () => Record<string, unknown> }[],
+  pageSize: number
+): { cursor: LobbyPageCursor | null; hasMore: boolean } {
+  const hasMore = docs.length >= pageSize;
+  const last = docs[docs.length - 1];
+  const ts = last?.data().createdAt;
+  const cursor =
+    last && ts && typeof ts === 'object' && 'toMillis' in ts
+      ? { createdAt: ts as Timestamp, id: last.id }
+      : null;
+  return { cursor, hasMore: hasMore && cursor !== null };
+}
+
+/**
+ * Live listener for the first page of open lobbies (ordered newest-first with deterministic
+ * documentId tie-breaker for cursor pagination). Older pages are fetched on demand via getDocs.
+ */
 export function subscribeOpenLobbies(
   game: GameId,
   rank: string,
-  onData: (lobbies: SquadLobby[]) => void,
+  onData: (page: LobbyPageResult) => void,
   onError: (err: unknown) => void
 ): () => void {
   const path = 'lobbies';
@@ -114,16 +166,18 @@ export function subscribeOpenLobbies(
     where('game', '==', game),
     where('rank', '==', rank.slice(0, MAX_RANK_LENGTH)),
     where('status', '==', 'open'),
-    limit(30)
+    orderBy('createdAt', 'desc'),
+    orderBy(documentId(), 'desc'),
+    limit(OPEN_LOBBIES_PAGE_SIZE)
   );
   return onSnapshot(
     q,
     (snapshot) => {
       const items = snapshot.docs
         .map((d) => mapLobbyDoc(d.id, d.data()))
-        .filter((item): item is SquadLobby => item !== null)
-        .sort((a, b) => b.createdAt - a.createdAt);
-      onData(items);
+        .filter((item): item is SquadLobby => item !== null);
+      const { cursor, hasMore } = extractCursor(snapshot.docs, OPEN_LOBBIES_PAGE_SIZE);
+      onData({ items, cursor, hasMore });
     },
     (error) => {
       onError(error);
@@ -134,6 +188,43 @@ export function subscribeOpenLobbies(
   );
 }
 
+/**
+ * One-time paginated fetch for older open lobbies after the given cursor.
+ */
+export async function fetchMoreOpenLobbies(
+  game: GameId,
+  rank: string,
+  after: LobbyPageCursor
+): Promise<LobbyPageResult> {
+  const path = 'lobbies';
+  try {
+    const q = query(
+      collection(db, path),
+      where('game', '==', game),
+      where('rank', '==', rank.slice(0, MAX_RANK_LENGTH)),
+      where('status', '==', 'open'),
+      orderBy('createdAt', 'desc'),
+      orderBy(documentId(), 'desc'),
+      startAfter(after.createdAt, after.id),
+      limit(OPEN_LOBBIES_PAGE_SIZE)
+    );
+    const snapshot = await getDocs(q);
+    const items = snapshot.docs
+      .map((d) => mapLobbyDoc(d.id, d.data()))
+      .filter((item): item is SquadLobby => item !== null);
+    const { cursor, hasMore } = extractCursor(snapshot.docs, OPEN_LOBBIES_PAGE_SIZE);
+    return { items, cursor, hasMore };
+  } catch (error) {
+    if (isOfflineError(error)) {
+      return { items: [], cursor: after, hasMore: true };
+    }
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+/**
+ * Live listener for the signed-in user's own active lobbies (bounded to 1 per game = 4 max).
+ */
 export function subscribeMyLobbies(
   uid: string,
   onData: (lobbies: SquadLobby[]) => void,
@@ -143,7 +234,7 @@ export function subscribeMyLobbies(
   const q = query(
     collection(db, path),
     where('memberIds', 'array-contains', uid),
-    limit(10)
+    limit(MY_LOBBIES_LIMIT)
   );
   return onSnapshot(
     q,
@@ -175,9 +266,10 @@ export async function createLobbyRemote(params: {
   const creatorNick = sanitizeNick(params.creatorNick);
   const role = sanitizeRole(params.role);
   const rank = params.rank.trim().slice(0, MAX_RANK_LENGTH) || GAME_BY_ID[params.game].ranks[0];
-  const neededRoles = Array.from(
-    new Set(params.neededRoles.map((r) => sanitizeRole(r)))
-  ).slice(0, MAX_NEEDED_ROLES);
+  const neededRoles = dedupeCapped(
+    params.neededRoles.map((r) => sanitizeRole(r)),
+    MAX_NEEDED_ROLES
+  );
 
   const path = `lobbies/${lobbyId}`;
   try {
@@ -231,7 +323,10 @@ export async function joinLobbyRemote(params: {
       const currentNeeded = Array.isArray(data.neededRoles)
         ? data.neededRoles.filter((x): x is string => typeof x === 'string')
         : [];
-      const nextNeeded = currentNeeded.filter((r) => r !== role).slice(0, MAX_NEEDED_ROLES);
+      const nextNeeded = dedupeCapped(
+        currentNeeded.filter((r) => r !== role),
+        MAX_NEEDED_ROLES
+      );
       const nextStatus = nextMemberIds.length >= maxSize ? 'full' : 'open';
 
       tx.update(lobbyRef, {
@@ -288,8 +383,8 @@ export async function leaveLobbyRemote(params: {
         : [];
       const nextNeeded =
         leavingRole && !currentNeeded.includes(leavingRole) && currentNeeded.length < MAX_NEEDED_ROLES
-          ? [...currentNeeded, sanitizeRole(leavingRole)]
-          : currentNeeded.slice(0, MAX_NEEDED_ROLES);
+          ? dedupeCapped([...currentNeeded, sanitizeRole(leavingRole)], MAX_NEEDED_ROLES)
+          : dedupeCapped(currentNeeded, MAX_NEEDED_ROLES);
       const nextStatus = nextMemberIds.length >= maxSize ? 'full' : 'open';
 
       tx.update(lobbyRef, {
@@ -312,18 +407,34 @@ export async function sendReportRemote(params: {
   reportedNick: string;
   lobbyId: string;
   reason: string;
+  alsoBlock?: boolean;
+  canUpdateUserDoc?: boolean;
 }): Promise<void> {
   const reportId = sanitizeId(`r_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`);
+  const reportedUid = sanitizeId(params.reportedUid);
   const path = `reports/${reportId}`;
+  const reportPayload = {
+    reporterUid: params.reporterUid,
+    reportedUid,
+    reportedNick: sanitizeNick(params.reportedNick),
+    lobbyId: sanitizeId(params.lobbyId),
+    reason: params.reason.trim().slice(0, MAX_REASON_LENGTH) || 'Something else',
+    sentAt: serverTimestamp(),
+  };
+
   try {
-    await setDoc(doc(db, 'reports', reportId), {
-      reporterUid: params.reporterUid,
-      reportedUid: sanitizeId(params.reportedUid),
-      reportedNick: sanitizeNick(params.reportedNick),
-      lobbyId: sanitizeId(params.lobbyId),
-      reason: params.reason.trim().slice(0, MAX_REASON_LENGTH) || 'Something else',
-      sentAt: serverTimestamp(),
-    });
+    if (params.alsoBlock && params.canUpdateUserDoc) {
+      // Atomic batch: create the report AND add the reported UID to the caller's block list together.
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'reports', reportId), reportPayload);
+      batch.update(doc(db, 'users', params.reporterUid), {
+        blockedUids: arrayUnion(reportedUid),
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      return;
+    }
+    await setDoc(doc(db, 'reports', reportId), reportPayload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -342,13 +453,13 @@ export async function fetchUserProfile(uid: string): Promise<RemoteUserProfile |
     return {
       uid,
       savedKeys: Array.isArray(data.savedKeys)
-        ? data.savedKeys.filter((x): x is string => typeof x === 'string').slice(0, MAX_SAVED_KEYS)
+        ? dedupeCapped(data.savedKeys, MAX_SAVED_KEYS)
         : [],
       brand: typeof data.brand === 'string' ? data.brand.slice(0, MAX_BRAND_LENGTH) : '',
       fps,
       gyro: typeof data.gyro === 'boolean' ? data.gyro : true,
       blockedUids: Array.isArray(data.blockedUids)
-        ? data.blockedUids.filter((x): x is string => typeof x === 'string').slice(0, MAX_BLOCKED_UIDS)
+        ? dedupeCapped(data.blockedUids, MAX_BLOCKED_UIDS)
         : [],
       theme,
       lang,
@@ -361,6 +472,26 @@ export async function fetchUserProfile(uid: string): Promise<RemoteUserProfile |
   }
 }
 
+export function buildProfileSnapshot(params: {
+  savedKeys: string[];
+  device: DeviceConfig;
+  blockedUids: string[];
+  theme: ThemeId;
+  lang: LangId;
+}): Omit<RemoteUserProfile, 'uid'> {
+  const fps: 60 | 90 | 120 =
+    params.device.fps === 60 || params.device.fps === 120 ? params.device.fps : 90;
+  return {
+    savedKeys: dedupeCapped(params.savedKeys, MAX_SAVED_KEYS),
+    brand: (params.device.brand ?? '').slice(0, MAX_BRAND_LENGTH),
+    fps,
+    gyro: Boolean(params.device.gyro),
+    blockedUids: dedupeCapped(params.blockedUids, MAX_BLOCKED_UIDS),
+    theme: params.theme,
+    lang: params.lang,
+  };
+}
+
 export async function saveUserProfileRemote(params: {
   uid: string;
   savedKeys: string[];
@@ -369,28 +500,30 @@ export async function saveUserProfileRemote(params: {
   theme: ThemeId;
   lang: LangId;
   exists: boolean;
+  patch?: ProfilePatch;
 }): Promise<boolean> {
   const path = `users/${params.uid}`;
-  const fps = params.device.fps === 60 || params.device.fps === 120 ? params.device.fps : 90;
-  const payload = {
-    savedKeys: params.savedKeys.slice(0, MAX_SAVED_KEYS),
-    brand: (params.device.brand ?? '').slice(0, MAX_BRAND_LENGTH),
-    fps,
-    gyro: Boolean(params.device.gyro),
-    blockedUids: params.blockedUids.slice(0, MAX_BLOCKED_UIDS),
-    theme: params.theme,
-    lang: params.lang,
-    updatedAt: serverTimestamp(),
-  };
+  const full = buildProfileSnapshot(params);
 
   try {
     if (params.exists) {
-      await updateDoc(doc(db, 'users', params.uid), payload);
+      const updates: Record<string, unknown> = { updatedAt: serverTimestamp() };
+      const source = params.patch ?? full;
+      if (source.savedKeys !== undefined) updates.savedKeys = dedupeCapped(source.savedKeys, MAX_SAVED_KEYS);
+      if (source.brand !== undefined) updates.brand = source.brand.slice(0, MAX_BRAND_LENGTH);
+      if (source.fps !== undefined) updates.fps = source.fps;
+      if (source.gyro !== undefined) updates.gyro = Boolean(source.gyro);
+      if (source.blockedUids !== undefined) updates.blockedUids = dedupeCapped(source.blockedUids, MAX_BLOCKED_UIDS);
+      if (source.theme !== undefined) updates.theme = source.theme;
+      if (source.lang !== undefined) updates.lang = source.lang;
+      if (Object.keys(updates).length === 1) return true;
+      await updateDoc(doc(db, 'users', params.uid), updates);
     } else {
       await setDoc(doc(db, 'users', params.uid), {
         uid: params.uid,
-        ...payload,
+        ...full,
         createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
     }
     return true;

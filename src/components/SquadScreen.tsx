@@ -5,8 +5,10 @@ import { isQuotaExceededError } from '../lib/firebase';
 import type { Strings } from '../lib/i18n';
 import {
   createLobbyRemote,
+  fetchMoreOpenLobbies,
   joinLobbyRemote,
   leaveLobbyRemote,
+  type LobbyPageCursor,
   MAX_NICK_LENGTH,
   sanitizeNick,
   sendReportRemote,
@@ -33,14 +35,16 @@ import { ActionButton, ChoiceButton } from './Primitives';
 export function SquadScreen({
   initialGame,
   blocked,
+  profileSynced,
   t,
   onBlockUid,
   onBack,
 }: {
   initialGame: GameId;
   blocked: string[];
+  profileSynced: boolean;
   t: Strings;
-  onBlockUid: (uid: string) => void;
+  onBlockUid: (uid: string, alreadySyncedRemote?: boolean) => void;
   onBack: () => void;
 }) {
   const { authReady, user, signingIn, authError, signInWithGoogle, signOutUser } = useAuth();
@@ -55,6 +59,10 @@ export function SquadScreen({
   const [nameInput, setNameInput] = useState('');
 
   const [openLobbiesRaw, setOpenLobbiesRaw] = useState<SquadLobby[]>([]);
+  const [extraLobbies, setExtraLobbies] = useState<SquadLobby[]>([]);
+  const [pageCursor, setPageCursor] = useState<LobbyPageCursor | null>(null);
+  const [hasMoreOpen, setHasMoreOpen] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [myLobbies, setMyLobbies] = useState<SquadLobby[]>([]);
   const [loadingLobbies, setLoadingLobbies] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -62,6 +70,7 @@ export function SquadScreen({
   const [reporting, setReporting] = useState<{ lobby: SquadLobby; member: SquadMember } | null>(
     null
   );
+  const [alsoBlockOnReport, setAlsoBlockOnReport] = useState(false);
 
   const meta = GAME_BY_ID[game];
   const activeRank = meta.ranks.includes(rank) ? rank : meta.ranks[0];
@@ -84,8 +93,11 @@ export function SquadScreen({
 
   const blockedSet = useMemo(() => new Set(blocked), [blocked]);
 
-  // Live subscription to open lobbies for selected game & rank (gated on authReady + uid)
+  // Live subscription to the first page of open lobbies (gated on authReady + uid)
   useEffect(() => {
+    setExtraLobbies([]);
+    setPageCursor(null);
+    setHasMoreOpen(false);
     if (!authReady || !uid) {
       setOpenLobbiesRaw([]);
       setLoadingLobbies(false);
@@ -95,8 +107,10 @@ export function SquadScreen({
     const unsubscribe = subscribeOpenLobbies(
       game,
       activeRank,
-      (items) => {
-        setOpenLobbiesRaw(items);
+      (page) => {
+        setOpenLobbiesRaw(page.items);
+        setPageCursor(page.cursor);
+        setHasMoreOpen(page.hasMore);
         setLoadingLobbies(false);
       },
       (err) => {
@@ -114,7 +128,7 @@ export function SquadScreen({
     return unsubscribe;
   }, [authReady, uid, game, activeRank, t.quotaExceededMsg]);
 
-  // Live subscription to the signed-in user's active lobbies (including full ones)
+  // Live subscription to the signed-in user's active lobbies (bounded to 4)
   useEffect(() => {
     if (!authReady || !uid) {
       setMyLobbies([]);
@@ -134,6 +148,31 @@ export function SquadScreen({
     return unsubscribe;
   }, [authReady, uid, t.quotaExceededMsg]);
 
+  const handleLoadMore = async () => {
+    if (!uid || !pageCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const next = await fetchMoreOpenLobbies(game, activeRank, pageCursor);
+      setExtraLobbies((prev) => {
+        const seen = new Set(prev.map((l) => l.id));
+        const merged = [...prev];
+        for (const item of next.items) {
+          if (!seen.has(item.id)) {
+            seen.add(item.id);
+            merged.push(item);
+          }
+        }
+        return merged;
+      });
+      setPageCursor(next.cursor);
+      setHasMoreOpen(next.hasMore);
+    } catch (err) {
+      setMessage(isQuotaExceededError(err) ? t.quotaExceededMsg : 'Could not load more lobbies.');
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
   const visibleLobbies = useMemo(() => {
     const byId = new Map<string, SquadLobby>();
     for (const l of myLobbies) {
@@ -141,13 +180,13 @@ export function SquadScreen({
         byId.set(l.id, l);
       }
     }
-    for (const l of openLobbiesRaw) {
+    for (const l of [...openLobbiesRaw, ...extraLobbies]) {
       if (!byId.has(l.id) && !isLobbyFull(l) && !hasBlockedMember(l, blockedSet)) {
         byId.set(l.id, l);
       }
     }
     return Array.from(byId.values()).sort((a, b) => b.createdAt - a.createdAt);
-  }, [myLobbies, openLobbiesRaw, game, activeRank, blockedSet]);
+  }, [myLobbies, openLobbiesRaw, extraLobbies, game, activeRank, blockedSet]);
 
   const inLobbyForGame = (targetUid: string) =>
     myLobbies.some((l) => l.game === game && isMemberOfLobby(l, targetUid));
@@ -284,7 +323,9 @@ export function SquadScreen({
   const handleReport = async (reason: string) => {
     if (!reporting || !uid) return;
     const target = reporting;
+    const shouldBlock = alsoBlockOnReport;
     setReporting(null);
+    setAlsoBlockOnReport(false);
     try {
       await sendReportRemote({
         reporterUid: uid,
@@ -292,8 +333,15 @@ export function SquadScreen({
         reportedNick: target.member.nick,
         lobbyId: target.lobby.id,
         reason,
+        alsoBlock: shouldBlock,
+        canUpdateUserDoc: profileSynced,
       });
-      setMessage(t.msgReportSent);
+      if (shouldBlock) {
+        onBlockUid(target.member.uid, profileSynced);
+        setMessage(t.msgBlocked(target.member.nick));
+      } else {
+        setMessage(t.msgReportSent);
+      }
     } catch (err) {
       setMessage(isQuotaExceededError(err) ? t.quotaExceededMsg : 'Could not send report.');
     }
@@ -593,6 +641,15 @@ export function SquadScreen({
                   </div>
                 );
               })}
+              {hasMoreOpen ? (
+                <ActionButton
+                  quiet
+                  disabled={loadingMore}
+                  onClick={() => void handleLoadMore()}
+                >
+                  {loadingMore ? t.loadingMore : t.loadMore}
+                </ActionButton>
+              ) : null}
             </div>
           )}
         </section>
@@ -605,7 +662,10 @@ export function SquadScreen({
           role="dialog"
           aria-modal="true"
           aria-labelledby="report-title"
-          onClick={() => setReporting(null)}
+          onClick={() => {
+            setReporting(null);
+            setAlsoBlockOnReport(false);
+          }}
         >
           <div
             className="cut-corner bg-nobic-card w-full max-w-sm p-6 space-y-4"
@@ -614,6 +674,15 @@ export function SquadScreen({
             <h3 id="report-title" className="font-display font-bold text-[20px] text-nobic-ink">
               {t.reportTitle(reporting.member.nick)}
             </h3>
+            <label className="flex items-center gap-2.5 text-[14px] text-nobic-muted cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={alsoBlockOnReport}
+                onChange={(e) => setAlsoBlockOnReport(e.target.checked)}
+                className="h-4 w-4 accent-nobic-accent"
+              />
+              <span>{t.reportAndBlock}</span>
+            </label>
             <div className="flex flex-col divide-y divide-nobic-line/70">
               {t.reportReasons.map((reason) => (
                 <button
@@ -628,7 +697,10 @@ export function SquadScreen({
             </div>
             <button
               type="button"
-              onClick={() => setReporting(null)}
+              onClick={() => {
+                setReporting(null);
+                setAlsoBlockOnReport(false);
+              }}
               className="w-full py-2 text-[14px] font-medium text-nobic-muted hover:text-nobic-ink cursor-pointer"
             >
               {t.cancel}
