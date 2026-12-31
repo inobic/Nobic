@@ -1,0 +1,215 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private per-user synced preferences, saved guide keys, device config, and blocked player UIDs.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "savedKeys": {
+          "type": "array",
+          "description": "Saved hero or phone guide keys (bounded to 250 items)."
+        },
+        "brand": {
+          "type": "string",
+          "description": "Selected phone brand ID or empty string when unset.",
+          "maxLength": 40
+        },
+        "fps": {
+          "type": "number",
+          "description": "Target frame rate preference.",
+          "enum": [60, 90, 120]
+        },
+        "gyro": {
+          "type": "boolean",
+          "description": "Whether the player uses gyroscope."
+        },
+        "blockedUids": {
+          "type": "array",
+          "description": "UIDs blocked by this user in Squad Finder (bounded to 100 items)."
+        },
+        "theme": {
+          "type": "string",
+          "description": "UI theme selection.",
+          "enum": ["dark-grey", "dark-red", "white"]
+        },
+        "lang": {
+          "type": "string",
+          "description": "UI language code.",
+          "enum": ["en", "hi", "id"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set once on profile creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated on every write."
+        }
+      },
+      "required": [
+        "uid",
+        "savedKeys",
+        "brand",
+        "fps",
+        "gyro",
+        "blockedUids",
+        "theme",
+        "lang",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Lobby": {
+      "title": "Lobby",
+      "description": "Live Squad Finder lobby for MLBB, BGMI, PUBG Mobile, or Free Fire.",
+      "type": "object",
+      "properties": {
+        "game": {
+          "type": "string",
+          "description": "Game identifier.",
+          "enum": ["MLBB", "BGMI", "PUBG", "FREE_FIRE"]
+        },
+        "rank": {
+          "type": "string",
+          "description": "Rank tier for this lobby.",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "status": {
+          "type": "string",
+          "description": "Whether the lobby still has open slots.",
+          "enum": ["open", "full"]
+        },
+        "creatorUid": {
+          "type": "string",
+          "description": "UID of the player who created the lobby.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creatorNick": {
+          "type": "string",
+          "description": "Short display nickname shown to lobby members.",
+          "minLength": 1,
+          "maxLength": 12
+        },
+        "members": {
+          "type": "array",
+          "description": "Current lobby members ({ uid, nick, role }), bounded by maxSize (4 or 5)."
+        },
+        "memberIds": {
+          "type": "array",
+          "description": "UIDs of current lobby members, bounded by maxSize (4 or 5)."
+        },
+        "neededRoles": {
+          "type": "array",
+          "description": "Roles the lobby is looking for, bounded to 5 items."
+        },
+        "maxSize": {
+          "type": "number",
+          "description": "Maximum lobby size (5 for MLBB, 4 for BGMI/PUBG/FREE_FIRE).",
+          "enum": [4, 5]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set once on lobby creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated on join/leave."
+        }
+      },
+      "required": [
+        "game",
+        "rank",
+        "status",
+        "creatorUid",
+        "creatorNick",
+        "members",
+        "memberIds",
+        "neededRoles",
+        "maxSize",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Write-only player moderation report linked to an existing lobby.",
+      "type": "object",
+      "properties": {
+        "reporterUid": {
+          "type": "string",
+          "description": "UID of the authenticated user submitting the report.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reportedUid": {
+          "type": "string",
+          "description": "UID of the reported player.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reportedNick": {
+          "type": "string",
+          "description": "Nickname of the reported player at report time.",
+          "minLength": 1,
+          "maxLength": 12
+        },
+        "lobbyId": {
+          "type": "string",
+          "description": "Existing lobby document ID where the interaction occurred.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reason": {
+          "type": "string",
+          "description": "Moderation reason selected by the reporter.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "sentAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the report was submitted."
+        }
+      },
+      "required": [
+        "reporterUid",
+        "reportedUid",
+        "reportedNick",
+        "lobbyId",
+        "reason",
+        "sentAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user preferences, saved guide keys, device config, and block list."
+    },
+    "/lobbies/{lobbyId}": {
+      "schema": { "$ref": "#/entities/Lobby" },
+      "description": "Live Squad Finder lobbies scoped by game, rank, and open status."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Write-only moderation reports referencing existing lobbies."
+    }
+  }
+}

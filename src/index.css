@@ -1,0 +1,160 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@font-face {
+  font-family: "Chakra Petch";
+  src: url("/fonts/chakra_petch.ttf") format("truetype");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/inter.ttf") format("truetype");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/jetbrains_mono.ttf") format("truetype");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root,
+:root[data-theme="dark-grey"] {
+  color-scheme: dark;
+  --nobic-bg: #101214;
+  --nobic-card: #181b1f;
+  --nobic-card-hover: #22262c;
+  --nobic-line: #2a2f36;
+  --nobic-ink: #f2f4f5;
+  --nobic-muted: #a0a8b2;
+  --nobic-accent: #c6f25b;
+  --nobic-accent-hover: #d3f778;
+  --nobic-accent-ink: #101214;
+  --nobic-accent-text: #c6f25b;
+  --nobic-header: rgba(16, 18, 20, 0.95);
+  --nobic-icon-bg: rgba(16, 18, 20, 0.65);
+}
+
+:root[data-theme="dark-red"] {
+  color-scheme: dark;
+  --nobic-bg: #140c0d;
+  --nobic-card: #1f1315;
+  --nobic-card-hover: #2a1a1d;
+  --nobic-line: #3b2327;
+  --nobic-ink: #f7f1f2;
+  --nobic-muted: #b89fa3;
+  --nobic-accent: #dc2626;
+  --nobic-accent-hover: #ef4444;
+  --nobic-accent-ink: #ffffff;
+  --nobic-accent-text: #ff7a7a;
+  --nobic-header: rgba(20, 12, 13, 0.95);
+  --nobic-icon-bg: rgba(20, 12, 13, 0.7);
+}
+
+:root[data-theme="white"] {
+  color-scheme: light;
+  --nobic-bg: #f5f6f8;
+  --nobic-card: #ffffff;
+  --nobic-card-hover: #eaedf2;
+  --nobic-line: #d4d9e1;
+  --nobic-ink: #111317;
+  --nobic-muted: #525965;
+  --nobic-accent: #c6f25b;
+  --nobic-accent-hover: #b8e845;
+  --nobic-accent-ink: #111317;
+  --nobic-accent-text: #3f6212;
+  --nobic-header: rgba(245, 246, 248, 0.95);
+  --nobic-icon-bg: #eceff4;
+}
+
+@theme {
+  --color-nobic-bg: var(--nobic-bg);
+  --color-nobic-card: var(--nobic-card);
+  --color-nobic-card-hover: var(--nobic-card-hover);
+  --color-nobic-line: var(--nobic-line);
+  --color-nobic-ink: var(--nobic-ink);
+  --color-nobic-muted: var(--nobic-muted);
+  --color-nobic-accent: var(--nobic-accent);
+  --color-nobic-accent-hover: var(--nobic-accent-hover);
+  --color-nobic-accent-ink: var(--nobic-accent-ink);
+  --color-nobic-accent-text: var(--nobic-accent-text);
+  --color-nobic-header: var(--nobic-header);
+  --color-nobic-icon-bg: var(--nobic-icon-bg);
+
+  --font-display: "Chakra Petch", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  background-color: var(--nobic-bg);
+  color: var(--nobic-ink);
+  font-family: var(--font-sans);
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--nobic-bg);
+  color: var(--nobic-ink);
+  min-height: 100%;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+/* Signature cut top-right and bottom-left chamfered corners from NoBiC Play Theme.kt */
+.cut-corner {
+  clip-path: polygon(
+    0 0,
+    calc(100% - 16px) 0,
+    100% 16px,
+    100% 100%,
+    16px 100%,
+    0 calc(100% - 16px)
+  );
+}
+
+.cut-corner-sm {
+  clip-path: polygon(
+    0 0,
+    calc(100% - 10px) 0,
+    100% 10px,
+    100% 100%,
+    10px 100%,
+    0 calc(100% - 10px)
+  );
+}
+
+.brand-mask {
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+/* Hide scrollbars cleanly on horizontal chip bars */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Respect reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

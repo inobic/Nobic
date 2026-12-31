@@ -1,0 +1,213 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidStringList(list, maxItems) {
+      return list is list && list.size() <= maxItems && (list.size() == 0 || list[0] is string);
+    }
+
+    function isValidMemberEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['uid', 'nick', 'role'])
+        && entry.keys().hasOnly(['uid', 'nick', 'role'])
+        && isValidId(entry.uid)
+        && entry.nick is string && entry.nick.size() >= 1 && entry.nick.size() <= 12
+        && entry.role is string && entry.role.size() >= 1 && entry.role.size() <= 24;
+    }
+
+    // --- Entity Validators ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'savedKeys', 'brand', 'fps', 'gyro',
+          'blockedUids', 'theme', 'lang', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'savedKeys', 'brand', 'fps', 'gyro',
+          'blockedUids', 'theme', 'lang', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidStringList(data.savedKeys, 250)
+        && data.brand is string && data.brand.size() <= 40
+        && data.fps in [60, 90, 120]
+        && data.gyro is bool
+        && isValidStringList(data.blockedUids, 100)
+        && data.theme in ['dark-grey', 'dark-red', 'white']
+        && data.lang in ['en', 'hi', 'id']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function expectedLobbyMaxSize(game) {
+      return game == 'MLBB' ? 5 : 4;
+    }
+
+    function isValidLobby(data) {
+      return data.keys().hasAll([
+          'game', 'rank', 'status', 'creatorUid', 'creatorNick',
+          'members', 'memberIds', 'neededRoles', 'maxSize', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'game', 'rank', 'status', 'creatorUid', 'creatorNick',
+          'members', 'memberIds', 'neededRoles', 'maxSize', 'createdAt', 'updatedAt'
+        ])
+        && data.game in ['MLBB', 'BGMI', 'PUBG', 'FREE_FIRE']
+        && data.rank is string && data.rank.size() >= 1 && data.rank.size() <= 24
+        && data.status in ['open', 'full']
+        && isValidId(data.creatorUid)
+        && data.creatorNick is string && data.creatorNick.size() >= 1 && data.creatorNick.size() <= 12
+        && data.maxSize in [4, 5]
+        && data.maxSize == expectedLobbyMaxSize(data.game)
+        && data.members is list && data.members.size() >= 1 && data.members.size() <= data.maxSize
+        && isValidMemberEntry(data.members[0])
+        && isValidStringList(data.memberIds, data.maxSize)
+        && data.memberIds.size() == data.members.size()
+        && isValidStringList(data.neededRoles, 5)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll([
+          'reporterUid', 'reportedUid', 'reportedNick', 'lobbyId', 'reason', 'sentAt'
+        ])
+        && data.keys().hasOnly([
+          'reporterUid', 'reportedUid', 'reportedNick', 'lobbyId', 'reason', 'sentAt'
+        ])
+        && isValidId(data.reporterUid)
+        && data.reporterUid == request.auth.uid
+        && isValidId(data.reportedUid)
+        && data.reportedUid != request.auth.uid
+        && data.reportedNick is string && data.reportedNick.size() >= 1 && data.reportedNick.size() <= 12
+        && isValidId(data.lobbyId)
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 60
+        && data.sentAt is timestamp;
+    }
+
+    function isJoinLobbyAction() {
+      return existing().status == 'open'
+        && !(request.auth.uid in existing().memberIds)
+        && (request.auth.uid in incoming().memberIds)
+        && incoming().memberIds.size() == existing().memberIds.size() + 1
+        && incoming().members.size() == existing().members.size() + 1
+        && incoming().members[0] == existing().members[0]
+        && isValidMemberEntry(incoming().members[incoming().members.size() - 1])
+        && incoming().members[incoming().members.size() - 1].uid == request.auth.uid
+        && incoming().memberIds.hasAll(existing().memberIds)
+        && incoming().memberIds.size() <= existing().maxSize
+        && incoming().status == (incoming().memberIds.size() >= existing().maxSize ? 'full' : 'open')
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'members', 'memberIds', 'neededRoles', 'status', 'updatedAt'
+        ]);
+    }
+
+    function isLeaveLobbyAction() {
+      return (request.auth.uid in existing().memberIds)
+        && !(request.auth.uid in incoming().memberIds)
+        && incoming().memberIds.size() == existing().memberIds.size() - 1
+        && incoming().members.size() == existing().members.size() - 1
+        && existing().memberIds.hasAll(incoming().memberIds)
+        && incoming().memberIds.size() >= 1
+        && incoming().status == (incoming().memberIds.size() >= existing().maxSize ? 'full' : 'open')
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'members', 'memberIds', 'neededRoles', 'status', 'updatedAt'
+        ]);
+    }
+
+    // --- Collection: /users/{userId} (Private Preferences & Saved Keys) ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'savedKeys', 'brand', 'fps', 'gyro', 'blockedUids', 'theme', 'lang', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+    }
+
+    // --- Collection: /lobbies/{lobbyId} (Live Squad Finder) ---
+    match /lobbies/{lobbyId} {
+      allow get: if isSignedIn() && isValidId(lobbyId);
+      allow list: if isSignedIn()
+        && (resource.data.status == 'open' || request.auth.uid in resource.data.memberIds);
+      allow create: if isVerifiedUser()
+        && isValidId(lobbyId)
+        && isValidLobby(incoming())
+        && incoming().creatorUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().memberIds.size() == 1
+        && incoming().memberIds[0] == request.auth.uid
+        && incoming().members[0].uid == request.auth.uid
+        && incoming().members[0].nick == incoming().creatorNick
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(lobbyId)
+        && isValidLobby(incoming())
+        && incoming().game == existing().game
+        && incoming().rank == existing().rank
+        && incoming().creatorUid == existing().creatorUid
+        && incoming().creatorNick == existing().creatorNick
+        && incoming().maxSize == existing().maxSize
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isJoinLobbyAction() || isLeaveLobbyAction());
+      allow delete: if isVerifiedUser()
+        && isValidId(lobbyId)
+        && existing().memberIds.size() == 1
+        && (request.auth.uid in existing().memberIds);
+    }
+
+    // --- Collection: /reports/{reportId} (Write-Only Moderation Reports) ---
+    match /reports/{reportId} {
+      allow get, list, update, delete: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidReport(incoming())
+        && incoming().sentAt == request.time
+        && exists(/databases/$(database)/documents/lobbies/$(incoming().lobbyId));
+    }
+  }
+}

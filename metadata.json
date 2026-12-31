@@ -1,0 +1,6 @@
+{
+  "name": "NoBiC Play",
+  "description": "Game settings, hero builds, device sensitivity guides, and squad finder for Mobile Legends, BGMI, PUBG Mobile, and Free Fire.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
