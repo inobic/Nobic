@@ -6,10 +6,11 @@ import firebaseConfig from '../../firebase-applet-config.json';
 const app = initializeApp(firebaseConfig);
 
 // Pass explicit database ID provisioned by AI Studio (never rely on default).
-// Auto-detect long polling avoids WebChannel [code=unavailable] failures inside iframes, WebViews, and proxies.
+// Force HTTP long polling instead of auto-detect (which is already the SDK default and still
+// fails its initial WebChannel streaming handshake in iframes, proxies, and Android WebViews).
 export const db = initializeFirestore(
   app,
-  { experimentalAutoDetectLongPolling: true },
+  { experimentalForceLongPolling: true },
   firebaseConfig.firestoreDatabaseId
 );
 export const auth = getAuth(app);
@@ -94,7 +95,7 @@ async function testConnection(): Promise<void> {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
+    if (isOfflineError(error)) {
       console.warn('Firestore is currently unreachable (offline or blocked network). Operating in local mode.');
     }
   }
