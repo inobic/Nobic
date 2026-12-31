@@ -48,6 +48,98 @@ jobs:
           [ -f android/app/src/main/res/values/strings.xml ] && sed -i 's/NoBiC Play/Nobic Play/g' android/app/src/main/res/values/strings.xml || true
           npx cap sync android
 
+      - name: Apply original Nobic logo as Android icon and splash
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 - <<'EOF'
+          import os, glob
+          from PIL import Image, ImageDraw
+
+          res_dir = "android/app/src/main/res"
+          logo_path = "public/pwa-512x512.png"
+          maskable_path = "public/pwa-maskable-512x512.png"
+
+          logo = Image.open(logo_path).convert("RGBA")
+          maskable = Image.open(maskable_path).convert("RGBA") if os.path.exists(maskable_path) else logo
+
+          # Sample exact corner color so adaptive icon & splash blend seamlessly
+          bg_rgb = maskable.getpixel((0, 0))[:3]
+          bg_hex = "#{:02X}{:02X}{:02X}".format(*bg_rgb)
+
+          # Write adaptive icon background color
+          values_dir = os.path.join(res_dir, "values")
+          os.makedirs(values_dir, exist_ok=True)
+          bg_xml = os.path.join(values_dir, "ic_launcher_background.xml")
+          with open(bg_xml, "w", encoding="utf-8") as f:
+              f.write(
+                  '<?xml version="1.0" encoding="utf-8"?>\n'
+                  "<resources>\n"
+                  f'    <color name="ic_launcher_background">{bg_hex}</color>\n'
+                  "</resources>\n"
+              )
+
+          # Generate legacy, round, and adaptive foreground mipmap icons
+          densities = {
+              "mipmap-mdpi": (48, 108),
+              "mipmap-hdpi": (72, 162),
+              "mipmap-xhdpi": (96, 216),
+              "mipmap-xxhdpi": (144, 324),
+              "mipmap-xxxhdpi": (192, 432),
+          }
+
+          for folder, (legacy_sz, fg_sz) in densities.items():
+              out_dir = os.path.join(res_dir, folder)
+              os.makedirs(out_dir, exist_ok=True)
+
+              # Standard square icon
+              sq = logo.resize((legacy_sz, legacy_sz), Image.Resampling.LANCZOS)
+              sq.save(os.path.join(out_dir, "ic_launcher.png"))
+
+              # Circular round icon with antialiased mask
+              ss = legacy_sz * 4
+              mask = Image.new("L", (ss, ss), 0)
+              ImageDraw.Draw(mask).ellipse((0, 0, ss - 1, ss - 1), fill=255)
+              mask = mask.resize((legacy_sz, legacy_sz), Image.Resampling.LANCZOS)
+              rnd = Image.new("RGBA", (legacy_sz, legacy_sz), (0, 0, 0, 0))
+              rnd.paste(sq, (0, 0), mask)
+              rnd.save(os.path.join(out_dir, "ic_launcher_round.png"))
+
+              # Adaptive icon foreground (safe-zone padded)
+              fg = maskable.resize((fg_sz, fg_sz), Image.Resampling.LANCZOS)
+              fg.save(os.path.join(out_dir, "ic_launcher_foreground.png"))
+
+          # Remove any default Capacitor vector icon XMLs that could override our PNGs
+          for pattern in ("drawable*/ic_launcher_foreground.xml", "drawable*/ic_launcher_background.xml"):
+              for stale in glob.glob(os.path.join(res_dir, pattern)):
+                  os.remove(stale)
+
+          # Force Android 8+ adaptive icons to use our exact NOBIC logo and background color
+          anydpi_dir = os.path.join(res_dir, "mipmap-anydpi-v26")
+          os.makedirs(anydpi_dir, exist_ok=True)
+          adaptive_xml = (
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+              '    <background android:drawable="@color/ic_launcher_background"/>\n'
+              '    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n'
+              '</adaptive-icon>\n'
+          )
+          for xml_name in ("ic_launcher.xml", "ic_launcher_round.xml"):
+              with open(os.path.join(anydpi_dir, xml_name), "w", encoding="utf-8") as f:
+                  f.write(adaptive_xml)
+
+          # Replace Capacitor default splash screens with centered original Nobic logo
+          for splash_path in glob.glob(os.path.join(res_dir, "drawable*", "splash.png")):
+              with Image.open(splash_path) as existing:
+                  w, h = existing.size
+              canvas = Image.new("RGBA", (w, h), (*bg_rgb, 255))
+              icon_dim = max(64, int(min(w, h) * 0.42))
+              icon_resized = logo.resize((icon_dim, icon_dim), Image.Resampling.LANCZOS)
+              canvas.paste(icon_resized, ((w - icon_dim) // 2, (h - icon_dim) // 2), icon_resized)
+              canvas.save(splash_path)
+
+          print(f"Applied original Nobic logo (background {bg_hex}) to Android icons and splashes.")
+          EOF
+
       - name: Build debug APK with Gradle
         working-directory: android
         run: |
